@@ -15,6 +15,9 @@
     "ext-json": "*",
     "intervention/image": "^4.0"
   },
+  "conflict": {
+    "guzzlehttp/guzzle": ">=7.0.0 <7.19.1 || >=8.0.0 <8.8.1"
+  },
   "autoload": {
     "psr-4": {
       "Overtrue\\LaravelQcloudContentAudit\\": "src"
