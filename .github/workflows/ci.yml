@@ -19,22 +19,17 @@ jobs:
         run: composer install
       - name: Validate Composer configuration
         run: composer validate --strict
-      - name: Audit dependencies
+      - name: Production dependency audit
+        run: composer audit --no-dev
+      - name: Full dependency audit
         run: composer audit
       - name: PHPCSFixer check
         run: composer check-style
   phpunit:
     strategy:
       matrix:
-        include:
-          - php_version: '8.3'
-            dependencies: highest
-          - php_version: '8.3'
-            dependencies: lowest
-          - php_version: '8.4'
-            dependencies: highest
-          - php_version: '8.5'
-            dependencies: highest
+        php_version: ['8.3', '8.4', '8.5', '8.6']
+        dependencies: [highest, lowest]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -48,7 +43,9 @@ jobs:
         run: composer update --prefer-dist --no-interaction ${{ matrix.dependencies == 'lowest' && '--prefer-lowest --prefer-stable' || '' }}
       - name: Validate Composer configuration
         run: composer validate --strict
-      - name: Audit dependencies
+      - name: Production dependency audit
+        run: composer audit --no-dev
+      - name: Full dependency audit
         run: composer audit
       - name: PHPUnit check
         run: ./vendor/bin/phpunit --coverage-text --fail-on-skipped --fail-on-warning --fail-on-risky
