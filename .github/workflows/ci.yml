@@ -19,6 +19,8 @@ jobs:
         run: composer install
       - name: Validate Composer configuration
         run: composer validate --strict
+      - name: Check platform requirements
+        run: composer check-platform-reqs
       - name: Production dependency audit
         run: composer audit --no-dev
       - name: Full dependency audit
@@ -43,9 +45,77 @@ jobs:
         run: composer update --prefer-dist --no-interaction ${{ matrix.dependencies == 'lowest' && '--prefer-lowest --prefer-stable' || '' }}
       - name: Validate Composer configuration
         run: composer validate --strict
+      - name: Check platform requirements
+        run: composer check-platform-reqs
       - name: Production dependency audit
         run: composer audit --no-dev
       - name: Full dependency audit
         run: composer audit
       - name: PHPUnit check
         run: ./vendor/bin/phpunit --coverage-text --fail-on-skipped --fail-on-warning --fail-on-risky
+
+  consumer-resolution:
+    name: Consumer dependency boundaries (Guzzle ${{ matrix.guzzle_safe }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - php_version: '8.3'
+            guzzle_safe: '7.19.1'
+            guzzle_excluded: '7.19.0'
+          - php_version: '8.6'
+            guzzle_safe: '8.8.1'
+            guzzle_excluded: '8.8.0'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php_version }}
+          extensions: gd, imagick, mbstring, dom, xml, xmlwriter, curl, pdo_sqlite
+          coverage: none
+          tools: composer:v2
+      - name: Verify consumer dependency boundaries
+        shell: bash
+        env:
+          GUZZLE_SAFE: ${{ matrix.guzzle_safe }}
+          GUZZLE_EXCLUDED: ${{ matrix.guzzle_excluded }}
+        run: |
+          set -euo pipefail
+          consumer="$(mktemp -d)"
+          trap 'rm -rf "$consumer"' EXIT
+          cd "$consumer"
+          jq -n --arg path "$GITHUB_WORKSPACE" --arg guzzle "$GUZZLE_SAFE" '{
+            repositories: [{
+              type: "path",
+              url: $path,
+              options: {versions: {"overtrue/laravel-qcloud-content-audit": "5.0.2"}, symlink: false}
+            }],
+            require: {
+              "overtrue/laravel-qcloud-content-audit": "5.0.2",
+              "laravel/framework": "13.46.0",
+              "guzzlehttp/guzzle": $guzzle
+            }
+          }' > composer.json
+
+          # Resolve safe published dependencies without installing them.
+          composer update --no-install --no-plugins --no-scripts --no-interaction
+          composer audit --locked --no-dev --no-plugins --no-scripts
+          composer check-platform-reqs --lock --no-dev --no-plugins --no-scripts
+
+          check_boundary() {
+            local package="$1" version="$2" output status=0
+            output="$(composer prohibits "$package" "$version" --locked --no-ansi --no-plugins --no-scripts 2>&1)" || status=$?
+            printf '%s\n' "$output"
+            if (( status > 1 )); then
+              return "$status"
+            fi
+            # Require the library's own conflict, not the root pin or audit block.
+            printf '%s\n' "$output" | awk -v package="$package" '
+              $1 == "overtrue/laravel-qcloud-content-audit" && $3 == "conflicts" && $4 == package { found = 1 }
+              END { exit !found }
+            '
+          }
+
+          check_boundary laravel/framework 13.45.0
+          check_boundary guzzlehttp/guzzle "$GUZZLE_EXCLUDED"
